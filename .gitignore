@@ -1,0 +1,13 @@
+/android/r03/build/
+*.apk
+*.apkm
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.clixml
+*.pem
+*.key
+.env
+*.log
+*.jsonl
