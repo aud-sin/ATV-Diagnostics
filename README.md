@@ -25,13 +25,13 @@ The available playback metrics depend on the events exposed by the device and th
 
 ## Install and set up
 
-1. Download the APK from [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases) and sideload it on your Android TV. For an initial ADB installation, run the following command from the folder containing the APK.
+1. Download the APK from [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases). Transfer it to your Android TV using a USB drive, a file-transfer app, or another supported method, and open it with a compatible file manager or APK installer. Allow installation from that source if prompted. You can also install it through ADB from the folder containing the APK.
 
    ```sh
    adb install --no-incremental atv-diagnostics-1.0.0.apk
    ```
 
-2. Grant log access to the app through ADB.
+2. Grant log access to the app through ADB as part of the initial setup, regardless of how the APK was installed.
 
    ```sh
    adb shell pm grant com.atvdiagnostics.r03 android.permission.READ_LOGS
@@ -44,8 +44,6 @@ The available playback metrics depend on the events exposed by the device and th
    ```
 
 4. Turn on **Diagnostics service**, then enable **Show HUD** and open Apple TV. You can start or stop recording from Overview and export completed sessions. To use the remote shortcut, enable the ATV Diagnostics Display key service from **Settings → Remote shortcut settings**.
-
-The first public release uses a dedicated release signing key. If you installed an earlier test APK signed with another key, export any logs you want to keep, uninstall the test app, and install the release APK. Subsequent officially signed releases can be installed over 1.0.0.
 
 ## Data and permissions
 
@@ -67,6 +65,11 @@ For your own build, create and use your own signing key. Keep its keystore and p
 ```
 
 The build script prompts for the signing password and produces `android/r03/build/atv-diagnostics-1.0.0.apk`. To install your own differently signed build over an official installation, export any logs you want to keep and uninstall the official app first.
+
+## Contributors
+
+- [Aud-Sin](https://github.com/aud-sin) — project maintainer.
+- [OpenAI Codex](https://github.com/openai/codex) — development, testing and documentation contributor.
 
 ## License
 

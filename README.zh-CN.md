@@ -25,13 +25,13 @@ ATV 播放诊断是一款原生 Android TV 应用，为 Apple TV 官方客户端
 
 ## 安装和设置
 
-1. 从 [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases) 下载 APK，并在 Android TV 上安装。初次使用 ADB 安装时，从 APK 所在目录运行以下命令。
+1. 从 [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases) 下载 APK。可通过 U 盘、文件传输应用或其他受支持的方式将安装包传到 Android TV，再使用兼容的文件管理器或 APK 安装器打开。若系统提示，请允许该来源安装应用。也可以从 APK 所在目录通过 ADB 安装。
 
    ```sh
    adb install --no-incremental atv-diagnostics-1.0.0.apk
    ```
 
-2. 通过 ADB 授予日志读取权限。
+2. 无论通过何种方式安装 APK，首次使用都需要通过 ADB 授予日志读取权限。
 
    ```sh
    adb shell pm grant com.atvdiagnostics.r03 android.permission.READ_LOGS
@@ -44,8 +44,6 @@ ATV 播放诊断是一款原生 Android TV 应用，为 Apple TV 官方客户端
    ```
 
 4. 开启 **诊断服务**，根据需要开启 **显示 HUD**，然后打开 Apple TV。在概览页开始、停止记录并导出已完成的会话。如需屏显键快捷操作，在 **设置 → 屏显键设置** 中启用 ATV 播放诊断屏显键无障碍服务。
-
-首个公开发行版本采用独立的发行签名。如果此前安装了使用其他签名的测试 APK，请先导出需要保留的日志，卸载测试版，再安装发行版。后续采用官方发行签名的版本可覆盖升级 1.0.0。
 
 ## 数据及权限
 
@@ -67,6 +65,11 @@ ATV 播放诊断是一款原生 Android TV 应用，为 Apple TV 官方客户端
 ```
 
 脚本会提示输入签名密码，最终生成 `android/r03/build/atv-diagnostics-1.0.0.apk`。如需安装使用不同签名的自行构建版本，请先导出所需日志并卸载官方发行版。
+
+## 贡献者
+
+- [Aud-Sin](https://github.com/aud-sin)，项目维护者。
+- [OpenAI Codex](https://github.com/openai/codex)，开发、测试和文档贡献者。
 
 ## 开源许可证
 
