@@ -136,27 +136,40 @@ final class CdnEvidence {
     }
 
     static final class Location {
-        final String city, region, countryCode, country, localPlace, source;
+        final String city, region, countryCode, country, displayPlace, localPlace, source;
         final Confidence confidence;
         final boolean estimated;
         Location(String city, String region, String countryCode, String country, String localPlace,
                 String source, Confidence confidence, boolean estimated) {
+            this(city, region, countryCode, country, null, localPlace, source, confidence, estimated);
+        }
+        private Location(String city, String region, String countryCode, String country, String displayPlace,
+                         String localPlace, String source, Confidence confidence, boolean estimated) {
             this.city = city; this.region = region; this.countryCode = countryCode; this.country = country;
+            this.displayPlace = displayPlace;
             this.localPlace = localPlace; this.source = source; this.confidence = confidence; this.estimated = estimated;
+        }
+        Location withDisplayPlace(String english, String chinese) {
+            return new Location(city, region, countryCode, country, english, chinese, source, confidence, estimated);
         }
         String place(Locale locale) {
             if ("zh".equals(locale.getLanguage()) && localPlace != null) return localPlace;
-            if (city != null) return city;
-            if (region != null) return region;
-            return new Locale("", countryCode).getDisplayCountry(locale);
+            if (displayPlace != null) return displayPlace;
+            if (!estimated) {
+                if (city != null) return city;
+                if (region != null) return region;
+            }
+            String localizedCountry = new Locale("", countryCode).getDisplayCountry(locale);
+            return localizedCountry.isEmpty() ? country : localizedCountry;
         }
         @Override public boolean equals(Object other) {
             if (!(other instanceof Location)) return false;
             Location x = (Location) other;
             return Objects.equals(city, x.city) && Objects.equals(region, x.region) && Objects.equals(countryCode, x.countryCode)
-                && Objects.equals(country, x.country) && Objects.equals(localPlace, x.localPlace)
+                && Objects.equals(country, x.country) && Objects.equals(displayPlace, x.displayPlace)
+                && Objects.equals(localPlace, x.localPlace)
                 && Objects.equals(source, x.source) && confidence == x.confidence && estimated == x.estimated;
         }
-        @Override public int hashCode() { return Objects.hash(city, region, countryCode, country, localPlace, source, confidence, estimated); }
+        @Override public int hashCode() { return Objects.hash(city, region, countryCode, country, displayPlace, localPlace, source, confidence, estimated); }
     }
 }

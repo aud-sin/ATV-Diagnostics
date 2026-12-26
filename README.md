@@ -62,6 +62,8 @@ Versions 1.1.0 and later use the new application ID. If upgrading from 1.0.0, ex
 
 Local recognition uses Apple TV playback and connection observations with qualified CDN evidence. The HUD shows a compact CDN row when both the provider and a location are available. A recent media connection may have closed before the observation was emitted. CDN attribution can be tentative, and online IP geolocation estimates a location which may differ from the physical delivery site.
 
+For online location estimates, the HUD uses the bundled bilingual place names when it can match the city or its administrative region, with the localized country name as a fallback. Saved diagnostic logs retain the original reported city, region and country.
+
 In Settings, **Online CDN location lookup** is off by default. Enabling it requires explicit consent. Only eligible public media peer IP addresses are sent to [FreeIPAPI](https://freeipapi.com/) over HTTPS. Lookups are rate-limited, cached privately for up to 24 hours and cancelled when disabled. Private, synthetic and proxy-associated addresses and unresolved routes are excluded. Disabling the setting clears cached locations, while local recognition remains available. The service may observe the client's external IP. Session exports retain structured CDN evidence, location source, confidence and observation times.
 
 ## Data and permissions

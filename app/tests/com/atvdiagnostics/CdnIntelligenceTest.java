@@ -164,6 +164,64 @@ public final class CdnIntelligenceTest {
         return "{\"ipAddress\":\"" + ip + "\",\"ipVersion\":" + family
             + ",\"countryCode\":\"SG\",\"cityName\":\"Singapore\",\"countryName\":\"Singapore\",\"isProxy\":false}";
     }
+
+    private static void geoIpPresentation(CdnConnectionState.Observation observation) throws Exception {
+        CdnPopMappings mappings = new CdnPopMappings(path -> Files.readString(Paths.get("app/assets", path)));
+        String json = "{\"ipAddress\":\"146.75.115.6\",\"ipVersion\":4,\"countryCode\":\"JP\","
+            + "\"countryName\":\"Japan\",\"cityName\":\"Chiyoda City\",\"regionName\":\"Tōkyō\",\"isProxy\":false}";
+        CdnEvidence.Location raw = FreeIpApiClient.decode(json, PEER).location;
+        CdnEvidence.Location tokyo = mappings.localize(raw);
+        eq("CDN · Fastly · Tokyo", CdnPresentation.line(observation, tokyo, Locale.ENGLISH));
+        eq("CDN · Fastly · 东京", CdnPresentation.line(observation, tokyo, Locale.SIMPLIFIED_CHINESE));
+        eq("Chiyoda City", tokyo.city);
+        eq("Tōkyō", tokyo.region);
+        eq("Japan", tokyo.country);
+        eq("JP", tokyo.countryCode);
+        eq("freeipapi", tokyo.source);
+        eq(CdnEvidence.Confidence.LOW, tokyo.confidence);
+        eq(true, tokyo.estimated);
+        eq(tokyo, mappings.localize(raw));
+
+        CdnEvidence.Location city = mappings.localize(FreeIpApiClient.decode(
+            json.replace("Chiyoda City", "Osaka"), PEER).location);
+        eq("Osaka", city.place(Locale.ENGLISH));
+        eq("大阪", city.place(Locale.SIMPLIFIED_CHINESE));
+        eq("Tōkyō", city.region);
+        CdnEvidence.Location region = mappings.localize(FreeIpApiClient.decode(
+            json.replace("\"Chiyoda City\"", "null"), PEER).location);
+        eq("东京", region.place(Locale.SIMPLIFIED_CHINESE));
+        CdnEvidence.Location normalized = mappings.localize(FreeIpApiClient.decode(
+            json.replace("Chiyoda City", "  MONTREAL  ").replace("\"JP\"", "\"CA\""), PEER).location);
+        eq("Montréal", normalized.place(Locale.ENGLISH));
+        eq("蒙特利尔", normalized.place(Locale.SIMPLIFIED_CHINESE));
+
+        CdnEvidence.Location unknown = mappings.localize(FreeIpApiClient.decode(
+            json.replace("Tōkyō", "Unmapped administrative region"), PEER).location);
+        eq("Japan", unknown.place(Locale.ENGLISH));
+        eq("日本", unknown.place(Locale.SIMPLIFIED_CHINESE));
+        eq("Chiyoda City", unknown.city);
+        eq("Unmapped administrative region", unknown.region);
+        CdnEvidence.Location otherCountry = mappings.localize(FreeIpApiClient.decode(
+            json.replace("\"JP\"", "\"US\""), PEER).location);
+        eq("United States", otherCountry.place(Locale.ENGLISH));
+        eq("美国", otherCountry.place(Locale.SIMPLIFIED_CHINESE));
+        eq(null, mappings.resolve(CdnEvidence.Provider.APPLE, "jposa", true));
+        eq(null, mappings.localize(null));
+
+        Path directory = Files.createTempDirectory("atv-geoip-display-test-");
+        SessionLog log = new SessionLog(directory.toFile(), () -> START + 600, () -> 1000);
+        log.start(SessionLog.json("app_version", "1.3.0"), new CropState(UID, START).snapshot(START));
+        log.cdn("location_changed", observation, tokyo);
+        log.stop(true, "user_stop");
+        JSONObject exported = new JSONObject(Files.readAllLines(log.latest().toPath()).get(2)).getJSONObject("data");
+        eq("Chiyoda City", exported.getString("city"));
+        eq("Tōkyō", exported.getString("region"));
+        eq("Japan", exported.getString("country"));
+        eq("JP", exported.getString("country_code"));
+        eq("freeipapi", exported.getString("location_source"));
+        eq("LOW", exported.getString("location_confidence"));
+        eq(true, exported.getBoolean("estimated"));
+    }
     private static void http() throws Exception {
         String valid = response("146.75.115.6", 4);
         check(FreeIpApiClient.decode(valid, PEER).success);
@@ -346,6 +404,7 @@ public final class CdnIntelligenceTest {
         attributionAndAddresses();
         CdnConnectionState.Observation observation = connectionLifecycle();
         CdnEvidence.Location location = mappingsAndPresentation(observation);
+        geoIpPresentation(observation);
         http();
         cacheAndConsent();
         export(observation, location);

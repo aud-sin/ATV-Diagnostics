@@ -2,6 +2,7 @@ package com.atvdiagnostics;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.text.Normalizer;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -10,6 +11,15 @@ import java.util.Map;
 final class CdnPopMappings {
     interface Assets { String read(String path) throws Exception; }
     private final Map<CdnEvidence.Provider, Map<String, CdnEvidence.Location>> datasets = new HashMap<>();
+    private final Map<String, BilingualName> translations = new HashMap<>();
+
+    private static final class BilingualName {
+        final String english, chinese;
+        BilingualName(JSONObject place) throws Exception {
+            english = place.getString("en");
+            chinese = place.getString("zh_cn");
+        }
+    }
     CdnPopMappings(Assets assets) {
         load(assets, CdnEvidence.Provider.FASTLY, "fastly-pops", "fastly_pop", "[A-Z]{3}");
         load(assets, CdnEvidence.Provider.APPLE, "apple-locations", "apple_location", "[a-z]{5}");
@@ -24,6 +34,7 @@ final class CdnPopMappings {
             JSONObject sources = root.getJSONObject("sources");
             JSONArray bases = root.getJSONArray("evidence_bases");
             Map<String, CdnEvidence.Location> mapped = new HashMap<>();
+            Map<String, BilingualName> names = new HashMap<>();
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject row = entries.getJSONObject(i);
                 String code = row.getString("code");
@@ -47,8 +58,13 @@ final class CdnPopMappings {
                 mapped.put(code, unverified ? null : new CdnEvidence.Location(city == null ? null : city.getString("en"),
                     region == null ? null : region.getString("en"), countryCode, country.getString("en"), place.getString("zh_cn"),
                     "presto_" + namespace + "_r" + revision, provider == CdnEvidence.Provider.FASTLY ? CdnEvidence.Confidence.HIGH : CdnEvidence.Confidence.MEDIUM, false));
+                // The place labels are useful independently of a code's media-delivery role.
+                if (city != null) addName(names, countryCode, new BilingualName(city));
+                if (region != null) addName(names, countryCode, new BilingualName(region));
             }
             datasets.put(provider, mapped);
+            for (Map.Entry<String, BilingualName> name : names.entrySet())
+                mergeName(translations, name.getKey(), name.getValue());
         } catch (Exception ignored) { /* Invalid snapshot affects only its namespace. */ }
     }
     CdnEvidence.Location resolve(CdnEvidence.Provider provider, String code, boolean verifiedDeliveryRole) {
@@ -58,17 +74,35 @@ final class CdnPopMappings {
         return map.get(provider == CdnEvidence.Provider.FASTLY ? code.toUpperCase(Locale.ROOT) : code.toLowerCase(Locale.ROOT));
     }
 
-    // Matching bilingual place names are translations only. GeoIP retains its
-    // own source and confidence and never inherits a POP code.
-    CdnEvidence.Location localize(CdnEvidence.Location location) {
-        if (location == null || !location.estimated || location.city == null) return location;
-        for (Map<String, CdnEvidence.Location> map : datasets.values()) {
-            for (CdnEvidence.Location entry : map.values()) {
-                if (entry != null && location.countryCode.equals(entry.countryCode) && location.city.equalsIgnoreCase(entry.city))
-                    return new CdnEvidence.Location(location.city, location.region, location.countryCode, location.country,
-                        entry.localPlace, location.source, location.confidence, true);
-            }
+    private static String key(String countryCode, String name) {
+        if (name == null) return null;
+        String normalized = Normalizer.normalize(name, Normalizer.Form.NFKD)
+            .replaceAll("\\p{M}+", "").trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+        return normalized.isEmpty() ? null : countryCode + ":" + normalized;
+    }
+
+    private static void addName(Map<String, BilingualName> names, String countryCode, BilingualName name) {
+        mergeName(names, key(countryCode, name.english), name);
+        mergeName(names, key(countryCode, name.chinese), name);
+    }
+
+    private static void mergeName(Map<String, BilingualName> names, String key, BilingualName name) {
+        if (key == null) return;
+        if (!names.containsKey(key)) names.put(key, name);
+        else {
+            BilingualName previous = names.get(key);
+            if (previous == null || name == null || !previous.english.equals(name.english)
+                    || !previous.chinese.equals(name.chinese)) names.put(key, null);
         }
-        return location;
+    }
+
+    // Select a known display name without changing the source geography or its confidence.
+    CdnEvidence.Location localize(CdnEvidence.Location location) {
+        if (location == null || !location.estimated) return location;
+        BilingualName match = translations.get(key(location.countryCode, location.city));
+        if (match == null) match = translations.get(key(location.countryCode, location.region));
+        // Location.place provides the localized ISO country when neither name is known.
+        return match == null ? location.withDisplayPlace(null, null)
+            : location.withDisplayPlace(match.english, match.chinese);
     }
 }
