@@ -1,6 +1,10 @@
 <resources>
-    <string name="choose_destination">选择文件保存位置</string>
+    <string name="choose_destination">选择保存位置</string>
     <string name="save_downloads">保存到下载目录</string>
+    <string name="export_via_app">通过其他应用导出</string>
+    <string name="choose_export_app">选择接收应用</string>
+    <string name="no_document_picker">无兼容的文件选择器</string>
+    <string name="no_export_app">无兼容的应用</string>
     <string name="export_failed">导出失败，私有会话仍保留。</string>
     <string name="export_done">日志已导出</string>
     <string name="export_downloaded">已保存到 Download/ATV-Diagnostics</string>

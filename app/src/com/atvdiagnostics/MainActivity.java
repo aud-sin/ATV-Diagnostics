@@ -8,6 +8,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -17,10 +18,12 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
+import android.widget.ArrayAdapter;
 import android.widget.Toast;
 
 
@@ -31,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
+import java.util.List;
 
 public final class MainActivity extends Activity {
     private static final int EXPORT_REQUEST = 31;
@@ -301,39 +305,89 @@ public final class MainActivity extends Activity {
     }
 
     void chooseExport() {
-        exportFile = sessions().latest();
-        if (exportFile == null) return;
+        File file = sessions().latest();
+        if (file == null || exporting || exportFile != null) return;
+        Intent document = LogExport.documentIntent(file);
+        Intent share = LogExport.shareIntent(LogExport.uri(file));
+        List<ResolveInfo> documents = LogExport.handlers(this, document);
+        List<ResolveInfo> receivers = LogExport.handlers(this, share);
+        boolean[] enabled = {true, !documents.isEmpty(), !receivers.isEmpty()};
+        String[] labels = {
+            getString(R.string.save_downloads),
+            exportLabel(R.string.choose_destination, R.string.no_document_picker, enabled[1]),
+            exportLabel(R.string.export_via_app, R.string.no_export_app, enabled[2])
+        };
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return enabled[position]; }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                View view = super.getView(position, convertView, parent);
+                view.setEnabled(enabled[position]);
+                view.setAlpha(enabled[position] ? 1f : .5f);
+                return view;
+            }
+        };
         new AlertDialog.Builder(this).setTitle(R.string.export_logs)
-            .setItems(new CharSequence[]{getString(R.string.choose_destination),
-                getString(R.string.save_downloads)}, (dialog, which) -> {
-                if (which == 0) openDocument();
-                else exportToDownloads(exportFile);
+            .setAdapter(adapter, (dialog, which) -> {
+                if (!enabled[which]) return;
+                if (which == 0) exportToDownloads(file);
+                else if (which == 1) chooseHandler(file, document, documents, true);
+                else chooseHandler(file, share, receivers, false);
             }).show();
     }
 
-    private void openDocument() {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-            .putExtra(Intent.EXTRA_TITLE, "atv-" + exportFile.getName());
+    private String exportLabel(int title, int reason, boolean enabled) {
+        return enabled ? getString(title) : getString(title) + "\n" + getString(reason);
+    }
+
+    private void chooseHandler(File file, Intent intent, List<ResolveInfo> handlers, boolean document) {
+        if (document && handlers.size() == 1) {
+            launchExport(file, intent, handlers.get(0), true);
+            return;
+        }
+        CharSequence[] labels = new CharSequence[handlers.size()];
+        for (int i = 0; i < labels.length; i++) {
+            ResolveInfo info = handlers.get(i);
+            labels[i] = info.loadLabel(getPackageManager()) + "\n" + info.activityInfo.packageName;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(document ? R.string.choose_destination : R.string.choose_export_app)
+            .setItems(labels, (dialog, which) -> launchExport(file, intent, handlers.get(which), document))
+            .show();
+    }
+
+    private void launchExport(File file, Intent intent, ResolveInfo handler, boolean document) {
         try {
-            startActivityForResult(intent, EXPORT_REQUEST);
-        } catch (ActivityNotFoundException e) {
-            exportToDownloads(exportFile);
+            intent.setComponent(LogExport.component(handler));
+            if (document) {
+                exportFile = file;
+                startActivityForResult(intent, EXPORT_REQUEST);
+            } else {
+                LogExport.resolve(new File(getFilesDir(), "sessions"), LogExport.uri(file));
+                startActivity(intent);
+            }
+        } catch (IOException | RuntimeException e) {
+            if (document) exportFile = null;
+            toast(getString(R.string.export_failed));
         }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == EXPORT_REQUEST && result == RESULT_OK && data != null
-                && data.getData() != null && exportFile != null) {
-            export(exportFile, data.getData(), false);
-        }
+        if (request != EXPORT_REQUEST) return;
+        File file = exportFile;
+        exportFile = null;
+        if (result != RESULT_OK || file == null) return;
+        Uri destination = LogExport.destination(result, data);
+        if (destination == null) toast(getString(R.string.export_failed));
+        else export(file, destination, false);
     }
 
     private void exportToDownloads(File file) {
         ContentValues values = new ContentValues();
-        values.put(MediaStore.Downloads.DISPLAY_NAME, "atv-" + file.getName());
-        values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+        values.put(MediaStore.Downloads.DISPLAY_NAME, LogExport.displayName(file));
+        values.put(MediaStore.Downloads.MIME_TYPE, LogExport.MIME);
         values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ATV-Diagnostics");
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         try {
@@ -353,10 +407,7 @@ public final class MainActivity extends Activity {
             try {
                 try (FileInputStream input = new FileInputStream(file);
                      OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
-                    if (output == null) throw new IOException("Cannot open export");
-                    byte[] buffer = new byte[16384];
-                    int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    LogExport.copy(input, output);
                 }
                 if (downloads) {
                     ContentValues values = new ContentValues();

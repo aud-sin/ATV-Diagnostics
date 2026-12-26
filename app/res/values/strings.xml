@@ -1,6 +1,10 @@
 <resources>
-    <string name="choose_destination">Choose file destination</string>
+    <string name="choose_destination">Choose save location</string>
     <string name="save_downloads">Save to Downloads</string>
+    <string name="export_via_app">Export via another app</string>
+    <string name="choose_export_app">Choose an app</string>
+    <string name="no_document_picker">No compatible file picker</string>
+    <string name="no_export_app">No compatible app</string>
     <string name="export_failed">Export failed. Private session is retained.</string>
     <string name="export_done">Log exported</string>
     <string name="export_downloaded">Saved in Download/ATV-Diagnostics</string>

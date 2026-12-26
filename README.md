@@ -28,7 +28,7 @@ The available playback metrics depend on the events exposed by the device and th
 1. Download the APK from [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases). Transfer it to your Android TV using a USB drive, a file-transfer app, or another supported method, and open it with a compatible file manager or APK installer. Allow installation from that source if prompted. You can also install it through ADB from the folder containing the APK.
 
    ```sh
-   adb install --no-incremental atv-diagnostics-1.1.0.apk
+   adb install --no-incremental atv-diagnostics-1.1.1.apk
    ```
 
 2. Choose **Authorize log access** in Overview. On TVs with TCP ADB debugging enabled, the app connects to itself and requests log access. Approve the Android debugging prompt if shown. If local authorization is unavailable, grant the permission with external ADB.
@@ -45,7 +45,9 @@ The available playback metrics depend on the events exposed by the device and th
 
 4. Turn on **Diagnostics service**, then enable **Show HUD** and open Apple TV. You can start or stop recording from Overview and export completed sessions. To use the remote shortcut, enable the ATV Diagnostics Display key service from **Settings → Remote shortcut settings**.
 
-Version 1.1.0 uses a new application ID. If upgrading from 1.0.0, export any sessions you want to keep, uninstall the earlier app, then install and authorize the new one.
+In **Export logs**, choose **Save to Downloads** to save the JSON Lines file in `Download/ATV-Diagnostics`, **Choose save location** to use a compatible file picker, or **Export via another app** to send the log file to an installed app. Options that require a compatible app are unavailable when none is installed. When exporting via another app, finish saving in the receiving app.
+
+Versions 1.1.0 and later use the new application ID. If upgrading from 1.0.0, export any sessions you want to keep, uninstall the earlier app, then install and authorize the new one.
 
 ## Data and permissions
 
@@ -68,7 +70,7 @@ For your own build, create and use your own signing key. Keep its keystore and p
 & ./app/build.ps1 -KeyStore ./development.p12 -KeyAlias development
 ```
 
-The build script prompts for the signing password and produces `app/build/atv-diagnostics-1.1.0.apk`. To install your own differently signed build over an official installation, export any logs you want to keep and uninstall the official app first.
+The build script prompts for the signing password and produces `app/build/atv-diagnostics-1.1.1.apk`. To install your own differently signed build over an official installation, export any logs you want to keep and uninstall the official app first.
 
 ## Contributors
 

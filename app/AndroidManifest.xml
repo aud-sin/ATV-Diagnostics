@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.atvdiagnostics" android:versionCode="11" android:versionName="1.1.0">
+    package="com.atvdiagnostics" android:versionCode="12" android:versionName="1.1.1">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="31" />
     <uses-permission android:name="android.permission.READ_LOGS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -10,10 +10,24 @@
         android:protectionLevel="signature" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <queries><package android:name="com.apple.atve.androidtv.appletv" /></queries>
+    <queries>
+        <package android:name="com.apple.atve.androidtv.appletv" />
+        <intent>
+            <action android:name="android.intent.action.CREATE_DOCUMENT" />
+            <category android:name="android.intent.category.OPENABLE" />
+            <data android:mimeType="application/json" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/json" />
+        </intent>
+    </queries>
     <application android:label="@string/app_name" android:icon="@drawable/banner"
         android:banner="@drawable/banner" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <provider android:name="com.atvdiagnostics.SessionFileProvider"
+            android:authorities="com.atvdiagnostics.sessions"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity android:name="com.atvdiagnostics.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
