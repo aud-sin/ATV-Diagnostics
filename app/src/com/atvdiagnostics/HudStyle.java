@@ -1,6 +1,5 @@
 package com.atvdiagnostics;
 
-import com.atvdiagnostics.r03.R;
 
 /** HUD design dimensions are measured against the 1920 × 1080 reference canvas. */
 final class HudStyle {

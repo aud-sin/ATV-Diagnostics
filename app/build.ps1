@@ -18,6 +18,8 @@ if (!$PasswordFile -and (Resolve-Path -LiteralPath $KeyStore).Path -eq $defaultS
 [xml]$manifest = Get-Content (Join-Path $PSScriptRoot 'AndroidManifest.xml')
 $version = $manifest.manifest.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
 if (!$version) { throw 'Missing Android versionName.' }
+$minApi = $manifest.manifest.'uses-sdk'.GetAttribute('minSdkVersion', 'http://schemas.android.com/apk/res/android')
+if ($minApi -notmatch '^\d+$') { throw 'Missing or invalid Android minSdkVersion.' }
 $platform = Join-Path $Sdk 'platforms/android-36/android.jar'
 $tools = Join-Path $Sdk 'build-tools/36.1.0'
 $build = Join-Path $PSScriptRoot 'build'
@@ -38,7 +40,7 @@ $sources = @(Get-ChildItem (Join-Path $PSScriptRoot 'src'),$generated -Recurse -
 Invoke-Tool (Join-Path $Java 'bin/javac.exe') (@('--release','8','-encoding','UTF-8','-classpath',$platform,'-d',$classes) + $sources)
 $classFiles = @(Get-ChildItem $classes -Recurse -Filter '*.class' | ForEach-Object FullName)
 $env:JAVA_HOME = $Java
-Invoke-Tool (Join-Path $tools 'd8.bat') (@('--min-api','31','--lib',$platform,'--output',$dex) + $classFiles)
+Invoke-Tool (Join-Path $tools 'd8.bat') (@('--min-api',$minApi,'--lib',$platform,'--output',$dex) + $classFiles)
 # jar normalizes nested asset paths to forward slashes on Windows so
 # AssetManager.open("licenses/...") can read the bundled notices.
 Invoke-Tool (Join-Path $Java 'bin/jar.exe') @('uf',$unsigned,'-C',$dex,'classes.dex','-C',$PSScriptRoot,'assets')

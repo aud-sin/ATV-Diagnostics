@@ -18,7 +18,7 @@ ATV Diagnostics is a native Android TV app that displays observed playback diagn
 ## Requirements
 
 - Android TV running Android 12 (API 31) or later and the official Apple TV app.
-- ADB access for the initial log-reading permission. Overlay permission is needed to display the HUD.
+- Initial log-reading permission via local or external ADB. Overlay permission is needed to display the HUD.
 - Optional accessibility service for the remote shortcut. The supported Display key event varies across remotes and devices.
 
 The available playback metrics depend on the events exposed by the device and the Apple TV app. Resolution is derived from observed decoder output and crop information. The network graph measures total device receive throughput rather than source video bitrate. Unavailable information is shown as unknown.
@@ -28,28 +28,32 @@ The available playback metrics depend on the events exposed by the device and th
 1. Download the APK from [Releases](https://github.com/aud-sin/ATV-Diagnostics/releases). Transfer it to your Android TV using a USB drive, a file-transfer app, or another supported method, and open it with a compatible file manager or APK installer. Allow installation from that source if prompted. You can also install it through ADB from the folder containing the APK.
 
    ```sh
-   adb install --no-incremental atv-diagnostics-1.0.0.apk
+   adb install --no-incremental atv-diagnostics-1.1.0.apk
    ```
 
-2. Grant log access to the app through ADB as part of the initial setup, regardless of how the APK was installed.
+2. Choose **Authorize log access** in Overview. On TVs with TCP ADB debugging enabled, the app connects to itself and requests log access. Approve the Android debugging prompt if shown. If local authorization is unavailable, grant the permission with external ADB.
 
    ```sh
-   adb shell pm grant com.atvdiagnostics.r03 android.permission.READ_LOGS
+   adb shell pm grant com.atvdiagnostics android.permission.READ_LOGS
    ```
 
 3. Open ATV Diagnostics and grant overlay permission using the button in the app or the following ADB command.
 
    ```sh
-   adb shell appops set com.atvdiagnostics.r03 SYSTEM_ALERT_WINDOW allow
+   adb shell appops set com.atvdiagnostics SYSTEM_ALERT_WINDOW allow
    ```
 
 4. Turn on **Diagnostics service**, then enable **Show HUD** and open Apple TV. You can start or stop recording from Overview and export completed sessions. To use the remote shortcut, enable the ATV Diagnostics Display key service from **Settings → Remote shortcut settings**.
+
+Version 1.1.0 uses a new application ID. If upgrading from 1.0.0, export any sessions you want to keep, uninstall the earlier app, then install and authorize the new one.
 
 ## Data and permissions
 
 The app reads selected local logcat events to derive playback diagnostics. It stores structured, user-initiated recordings in its private app storage. Sessions may contain device, Android and app version metadata, diagnostic values, timestamps and network interface statistics. The app does not record raw logcat messages or media URLs in these sessions.
 
 The accessibility service is optional. It observes window changes and relevant key events to handle a supported short press during Apple TV playback. The HUD is a non-focusable, non-touchable overlay. The diagnostics service continues until you turn it off, including when the HUD is hidden.
+
+The app requests network socket access for optional local ADB authorization. This feature connects only to `127.0.0.1:5555`, uses a temporary debugging key when required, sends a single log-permission grant command, and disconnects. On TVs that require wireless debugging pairing, use external ADB.
 
 There is no analytics or telemetry. Logs leave the app only when you choose to export them. External project links open in the device's browser.
 
@@ -61,10 +65,10 @@ For your own build, create and use your own signing key. Keep its keystore and p
 
 ```powershell
 & "$env:JAVA_HOME/bin/keytool.exe" -genkeypair -keystore development.p12 -storetype PKCS12 -alias development -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ATV Diagnostics Development"
-& ./android/r03/build.ps1 -KeyStore ./development.p12 -KeyAlias development
+& ./app/build.ps1 -KeyStore ./development.p12 -KeyAlias development
 ```
 
-The build script prompts for the signing password and produces `android/r03/build/atv-diagnostics-1.0.0.apk`. To install your own differently signed build over an official installation, export any logs you want to keep and uninstall the official app first.
+The build script prompts for the signing password and produces `app/build/atv-diagnostics-1.1.0.apk`. To install your own differently signed build over an official installation, export any logs you want to keep and uninstall the official app first.
 
 ## Contributors
 
@@ -73,6 +77,6 @@ The build script prompts for the signing password and produces `android/r03/buil
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE). Bundled third-party notices are available in [the app assets](android/r03/assets/licenses/) and in Settings → About.
+This project is licensed under the [MIT License](LICENSE). Bundled third-party notices are available in [the app assets](app/assets/licenses/) and in Settings → About.
 
 ATV Diagnostics is an independent project and is not affiliated with Apple.

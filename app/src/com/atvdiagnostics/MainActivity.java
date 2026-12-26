@@ -23,7 +23,6 @@ import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import com.atvdiagnostics.r03.R;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,6 +30,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.GeneralSecurityException;
 
 public final class MainActivity extends Activity {
     private static final int EXPORT_REQUEST = 31;
@@ -39,6 +39,8 @@ public final class MainActivity extends Activity {
     private boolean settingsPage, commandPending;
     private static boolean exporting;
     private File exportFile;
+    private LocalAdbGrant localAuthorization;
+    private AlertDialog authorizationDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable update = new Runnable() {
         @Override public void run() {
@@ -139,6 +141,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onDestroy() {
+        cancelLocalAuthorization();
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -185,6 +188,60 @@ public final class MainActivity extends Activity {
 
     void openOverlayPermission() {
         openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+    }
+
+    void openLogAuthorization() {
+        if (checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED) {
+            refresh();
+            return;
+        }
+        if (localAuthorization != null) return;
+        new AlertDialog.Builder(this).setTitle(R.string.adb_authorization_title)
+            .setMessage(R.string.adb_authorization_description)
+            .setNeutralButton(R.string.adb_developer_options, (dialog, which) ->
+                openSettings(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.adb_authorize, (dialog, which) -> startLocalAuthorization())
+            .show();
+    }
+
+    private void startLocalAuthorization() {
+        LocalAdbGrant grant = new LocalAdbGrant();
+        localAuthorization = grant;
+        authorizationDialog = new AlertDialog.Builder(this)
+            .setTitle(R.string.adb_wait_title)
+            .setMessage(R.string.adb_wait_message)
+            .setNegativeButton(R.string.cancel, (dialog, which) -> cancelLocalAuthorization())
+            .setOnCancelListener(dialog -> cancelLocalAuthorization())
+            .create();
+        authorizationDialog.setCanceledOnTouchOutside(false);
+        authorizationDialog.show();
+        new Thread(() -> {
+            try {
+                grant.grant();
+            } catch (IOException | GeneralSecurityException | RuntimeException e) {
+                android.util.Log.i("ATVDiagnostics", "Local authorization ended: " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
+            }
+            runOnUiThread(() -> {
+                if (localAuthorization != grant || isDestroyed()) return;
+                localAuthorization = null;
+                if (authorizationDialog != null) authorizationDialog.dismiss();
+                authorizationDialog = null;
+                refresh();
+                if (checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED)
+                    toast(getString(R.string.adb_success));
+                else showText(getString(R.string.adb_failed_title), getString(R.string.adb_failed_message));
+            });
+        }, "local-adb-grant").start();
+    }
+
+    private void cancelLocalAuthorization() {
+        LocalAdbGrant grant = localAuthorization;
+        localAuthorization = null;
+        if (grant != null) grant.cancel();
+        if (authorizationDialog != null) authorizationDialog.dismiss();
+        authorizationDialog = null;
     }
 
     void openAccessibility() { openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
@@ -238,7 +295,7 @@ public final class MainActivity extends Activity {
 
     private void openSettings(Intent intent) {
         try { startActivity(intent); }
-        catch (ActivityNotFoundException e) {
+        catch (ActivityNotFoundException | SecurityException e) {
             toast(getString(R.string.settings_unavailable));
         }
     }

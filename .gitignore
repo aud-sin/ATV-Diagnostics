@@ -1,4 +1,4 @@
-/android/r03/build/
+/app/build/
 *.apk
 *.apkm
 *.jks

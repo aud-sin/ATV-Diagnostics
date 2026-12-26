@@ -18,7 +18,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.atvdiagnostics.r03.R;
 
 import java.util.HashMap;
 import java.util.Map;

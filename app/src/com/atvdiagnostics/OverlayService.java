@@ -31,7 +31,6 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 
-import com.atvdiagnostics.r03.R;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -50,16 +49,16 @@ import java.util.Map;
 public final class OverlayService extends Service {
     private static final String TAG = "ATVDiagnostics";
     private static final String CHANNEL = "crop_overlay";
-    public static final String ACTION_TOGGLE = "com.atvdiagnostics.r03.action.TOGGLE_OVERLAY";
-    private static final String ACTION_PREPARE = "com.atvdiagnostics.r03.action.PREPARE_OVERLAY";
-    static final String ACTION_KEY_TOGGLE = "com.atvdiagnostics.r03.action.DISPLAY_KEY_TOGGLE";
-    static final String ACTION_KEY_PREPARE = "com.atvdiagnostics.r03.action.DISPLAY_KEY_PREPARE";
-    static final String ACTION_RECORD_START = "com.atvdiagnostics.r03.action.RECORD_START";
-    static final String ACTION_RECORD_STOP = "com.atvdiagnostics.r03.action.RECORD_STOP";
-    static final String ACTION_SHOW = "com.atvdiagnostics.r03.action.SHOW_OVERLAY";
-    static final String ACTION_HIDE = "com.atvdiagnostics.r03.action.HIDE_OVERLAY";
-    static final String ACTION_SERVICE_START = "com.atvdiagnostics.r03.action.START_DIAGNOSTICS";
-    static final String ACTION_SERVICE_STOP = "com.atvdiagnostics.r03.action.STOP_DIAGNOSTICS";
+    public static final String ACTION_TOGGLE = "com.atvdiagnostics.action.TOGGLE_OVERLAY";
+    private static final String ACTION_PREPARE = "com.atvdiagnostics.action.PREPARE_OVERLAY";
+    static final String ACTION_KEY_TOGGLE = "com.atvdiagnostics.action.DISPLAY_KEY_TOGGLE";
+    static final String ACTION_KEY_PREPARE = "com.atvdiagnostics.action.DISPLAY_KEY_PREPARE";
+    static final String ACTION_RECORD_START = "com.atvdiagnostics.action.RECORD_START";
+    static final String ACTION_RECORD_STOP = "com.atvdiagnostics.action.RECORD_STOP";
+    static final String ACTION_SHOW = "com.atvdiagnostics.action.SHOW_OVERLAY";
+    static final String ACTION_HIDE = "com.atvdiagnostics.action.HIDE_OVERLAY";
+    static final String ACTION_SERVICE_START = "com.atvdiagnostics.action.START_DIAGNOSTICS";
+    static final String ACTION_SERVICE_STOP = "com.atvdiagnostics.action.STOP_DIAGNOSTICS";
     private static boolean serviceRunning;
     private static boolean hudVisible;
     private static SessionLog sessionLog;

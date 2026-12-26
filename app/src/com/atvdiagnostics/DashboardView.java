@@ -20,7 +20,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import com.atvdiagnostics.r03.R;
 
 import java.io.File;
 import java.util.Locale;
@@ -34,7 +33,7 @@ final class DashboardView extends FrameLayout {
     private final MainActivity activity;
     private final float scale;
     private final boolean settings;
-    private Button overviewTab, settingsTab, permission, record, export, accessibility, repository, license, notices;
+    private Button overviewTab, settingsTab, authorization, permission, record, export, accessibility, repository, license, notices;
     private Button systemLanguage, chineseLanguage, englishLanguage;
     private SwitchRow service, hud;
     private TextView shortcut, recordStatus, recentDate, recentMeta, footer;
@@ -265,7 +264,9 @@ final class DashboardView extends FrameLayout {
     }
 
     private void footer() {
-        footer = text(this, "", 94, 994, 1000, 40, 22, 400, MUTED);
+        footer = text(this, "", 94, 994, 760, 40, 22, 400, MUTED);
+        authorization = button(this, "authorization", s(R.string.adb_authorize), 865, 981, 450, 63, 23,
+            20, false, false, true, activity::openLogAuthorization);
         permission = button(this, "permission", s(R.string.overlay_permission), 1345, 981, 481, 63, 23,
             20, false, false, true, activity::openOverlayPermission);
     }
@@ -294,7 +295,10 @@ final class DashboardView extends FrameLayout {
 
     void refresh(boolean logs, boolean overlayAllowed, boolean running, boolean hudEnabled,
                  boolean keyEnabled, SessionLog session, boolean exporting) {
+        boolean authorizationFocused = authorization.hasFocus();
         setText(footer, state(s(logs ? R.string.permission : R.string.log_missing), logs ? MINT : RED));
+        int authorizationVisibility = logs ? GONE : VISIBLE;
+        if (authorization.getVisibility() != authorizationVisibility) authorization.setVisibility(authorizationVisibility);
         int permissionVisibility = overlayAllowed ? GONE : VISIBLE;
         if (permission.getVisibility() != permissionVisibility) permission.setVisibility(permissionVisibility);
         setText(shortcut, state(s(keyEnabled ? R.string.enabled : R.string.disabled) + (settings ? "  ›" : ""),
@@ -324,6 +328,7 @@ final class DashboardView extends FrameLayout {
             enabled(export, last != null && !exporting);
         }
         updateNavigation();
+        if (logs && authorizationFocused) (settings ? settingsTab : service).requestFocus();
     }
 
     private Locale locale() { return getResources().getConfiguration().getLocales().get(0); }
@@ -339,6 +344,12 @@ final class DashboardView extends FrameLayout {
     }
 
     private void updateNavigation() {
+        boolean authorize = authorization.isShown();
+        boolean overlayPermission = permission.isShown();
+        int leftFooter = authorize ? authorization.getId() : overlayPermission ? permission.getId() : View.NO_ID;
+        int rightFooter = overlayPermission ? permission.getId() : authorize ? authorization.getId() : View.NO_ID;
+        authorization.setNextFocusRightId(overlayPermission ? permission.getId() : View.NO_ID);
+        permission.setNextFocusLeftId(authorize ? authorization.getId() : View.NO_ID);
         if (settings) {
             View selected = englishLanguage;
             String language = AppLanguage.preference(activity);
@@ -356,30 +367,35 @@ final class DashboardView extends FrameLayout {
             repository.setNextFocusUpId(settingsTab.getId());
             notices.setNextFocusLeftId(accessibility.getId());
             accessibility.setNextFocusUpId(selected.getId());
+            accessibility.setNextFocusDownId(leftFooter);
             linkVertical(repository, license);
             linkVertical(license, notices);
-            if (permission.isShown()) linkVertical(notices, permission);
-            else notices.setNextFocusDownId(View.NO_ID);
+            notices.setNextFocusDownId(rightFooter);
+            authorization.setNextFocusUpId(accessibility.getId());
+            permission.setNextFocusUpId(notices.getId());
             return;
         }
-        View first = service.isEnabled() ? service : export.isEnabled() ? export : permission.isShown() ? permission : overviewTab;
-        View right = record.isEnabled() ? record : export.isEnabled() ? export : first;
+        View first = service.isEnabled() ? service : authorize ? authorization
+            : export.isEnabled() ? export : overlayPermission ? permission : overviewTab;
+        View right = record.isEnabled() ? record : export.isEnabled() ? export : overlayPermission ? permission : first;
         View leftBottom = hud.isEnabled() ? hud : first;
         overviewTab.setNextFocusDownId(first.getId());
         settingsTab.setNextFocusDownId(right.getId());
         service.setNextFocusUpId(overviewTab.getId());
-        service.setNextFocusDownId(hud.isEnabled() ? hud.getId() : permission.isShown() ? permission.getId() : View.NO_ID);
+        service.setNextFocusDownId(hud.isEnabled() ? hud.getId() : leftFooter);
         hud.setNextFocusUpId(service.isEnabled() ? service.getId() : overviewTab.getId());
         service.setNextFocusRightId(right.getId());
         hud.setNextFocusRightId(export.isEnabled() ? export.getId() : right.getId());
         record.setNextFocusLeftId(first.getId());
         record.setNextFocusUpId(settingsTab.getId());
-        record.setNextFocusDownId(export.isEnabled() ? export.getId() : permission.isShown() ? permission.getId() : View.NO_ID);
+        record.setNextFocusDownId(export.isEnabled() ? export.getId() : rightFooter);
         export.setNextFocusLeftId(leftBottom.getId());
         export.setNextFocusUpId(record.isEnabled() ? record.getId() : settingsTab.getId());
-        export.setNextFocusDownId(permission.isShown() ? permission.getId() : View.NO_ID);
-        hud.setNextFocusDownId(permission.isShown() ? permission.getId() : View.NO_ID);
-        permission.setNextFocusUpId(export.isEnabled() ? export.getId() : right.getId());
+        export.setNextFocusDownId(rightFooter);
+        hud.setNextFocusDownId(leftFooter);
+        authorization.setNextFocusUpId(hud.isEnabled() ? hud.getId() : service.isEnabled() ? service.getId() : overviewTab.getId());
+        permission.setNextFocusUpId(export.isEnabled() ? export.getId() : record.isEnabled() ? record.getId() : settingsTab.getId());
+        if (authorize && !overlayPermission && export.isEnabled()) authorization.setNextFocusRightId(export.getId());
     }
 
     private final class SwitchRow extends FrameLayout {
