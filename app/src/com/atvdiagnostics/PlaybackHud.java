@@ -33,6 +33,7 @@ final class PlaybackHud extends LinearLayout {
     private final float density;
     private final TextView dimensions, range, codec, fps, audio, networkLabel, networkValue, graphEmpty;
     private final DownloadGraph graph;
+    private final TextView cdnLine;
     private final Map<TextView, Integer> localizedLabels = new HashMap<>();
     private Context localized;
     private LocaleList locales;
@@ -115,6 +116,14 @@ final class PlaybackHud extends LinearLayout {
         LayoutParams captionParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         captionParams.topMargin = px(3);
         graphColumn.addView(caption, captionParams);
+        cdnLine = text(HudStyle.CDN_TEXT_SIZE, CAPTION, 400);
+        cdnLine.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        cdnLine.setSingleLine(true);
+        cdnLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cdnLine.setVisibility(GONE);
+        LayoutParams cdnParams = new LayoutParams(LayoutParams.MATCH_PARENT, px(HudStyle.CDN_LINE_HEIGHT));
+        cdnParams.topMargin = px(HudStyle.CDN_TOP_MARGIN);
+        addView(cdnLine, cdnParams);
     }
 
     int px(float reference) {
@@ -214,12 +223,22 @@ final class PlaybackHud extends LinearLayout {
 
     private String string(int id) { return localized.getString(id); }
 
-    boolean update(CropState.Snapshot snapshot, ReceiveRate receiveRate, int connection) {
+    boolean update(CropState.Snapshot snapshot, ReceiveRate receiveRate, int connection,
+            CdnConnectionState.Observation observation, CdnEvidence.Location location) {
         refreshLanguage();
         // Keep the old HUD visibility condition: actual playback metric evidence.
         String rate = receiveRate.hudValue(snapshot);
         boolean available = snapshot.dimensions != null || snapshot.dynamicRange != null
             || snapshot.frameRate != null || snapshot.audioOutput != null || rate != null;
+        String cdn = available && observation != null && observation.context == snapshot.session
+            && "play_start_observed".equals(snapshot.playback)
+            ? CdnPresentation.line(observation, location, locales.get(0)) : null;
+        boolean showCdn = cdn != null;
+        if (showCdn) setText(cdnLine, cdn);
+        if (cdnLine.getVisibility() != (showCdn ? VISIBLE : GONE)) {
+            cdnLine.setVisibility(showCdn ? VISIBLE : GONE);
+            setMinimumHeight(px(showCdn ? HudStyle.CDN_MIN_HEIGHT : HudStyle.MIN_HEIGHT));
+        }
         if (!available) {
             graph.update(receiveRate.history(snapshot));
             return false;

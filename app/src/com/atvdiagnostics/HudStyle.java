@@ -5,6 +5,10 @@ package com.atvdiagnostics;
 final class HudStyle {
     static final int WIDTH = 460;
     static final int MIN_HEIGHT = 240;
+    static final int CDN_TOP_MARGIN = 8;
+    static final int CDN_LINE_HEIGHT = 16;
+    static final int CDN_TEXT_SIZE = 12;
+    static final int CDN_MIN_HEIGHT = MIN_HEIGHT + CDN_TOP_MARGIN + CDN_LINE_HEIGHT;
     static final int RIGHT = 80;
     static final int TOP = 40;
     static final int CORNER = 26;

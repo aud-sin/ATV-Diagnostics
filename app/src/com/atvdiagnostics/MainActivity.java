@@ -18,12 +18,10 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
-import android.widget.ArrayAdapter;
 import android.widget.Toast;
 
 
@@ -35,12 +33,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
 import java.util.List;
+import java.util.Collections;
 
 public final class MainActivity extends Activity {
     private static final int EXPORT_REQUEST = 31;
     private FrameLayout root;
     private DashboardView dashboard;
-    private boolean settingsPage, commandPending;
+    private boolean settingsPage, logsPage, commandPending, historyLoading, historyReady;
+    private int historyRevision;
+    private SessionHistory history;
+    private List<SessionHistory.Entry> historyEntries = Collections.emptyList();
     private static boolean exporting;
     private File exportFile;
     private LocalAdbGrant localAuthorization;
@@ -60,9 +62,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         OverlayService.initializePreference(this);
+        history = new SessionHistory(new File(getFilesDir(), "sessions"));
         String focus = "overview";
         if (savedInstanceState != null) {
             settingsPage = savedInstanceState.getBoolean("settings_page");
+            logsPage = savedInstanceState.getBoolean("logs_page");
             focus = savedInstanceState.getString("focus", settingsPage ? "settings" : "overview");
             String file = savedInstanceState.getString("export_file");
             if (file != null) exportFile = new File(file);
@@ -107,7 +111,7 @@ public final class MainActivity extends Activity {
     private void buildPage(String focus) {
         if (root.getWidth() == 0 || root.getHeight() == 0) return;
         float scale = Math.min(root.getWidth() / 1920f, root.getHeight() / 1080f);
-        DashboardView next = new DashboardView(this, scale, settingsPage);
+        DashboardView next = new DashboardView(this, scale, settingsPage, logsPage);
         root.removeAllViews();
         dashboard = next;
         root.addView(next, new FrameLayout.LayoutParams(
@@ -115,18 +119,27 @@ public final class MainActivity extends Activity {
         refresh();
         View target = next.findViewWithTag(focus);
         if (target == null || !target.isFocusable() || target.getVisibility() != View.VISIBLE)
-            target = next.findViewWithTag(settingsPage ? "settings" : "overview");
+            target = logsPage ? next.initialLogFocus() : next.findViewWithTag(settingsPage ? "settings" : "overview");
         target.requestFocus();
     }
 
     void showPage(boolean settings, String focus) {
-        if (settingsPage == settings) return;
+        if (settingsPage == settings && !logsPage) return;
         settingsPage = settings;
+        logsPage = false;
         buildPage(focus);
     }
 
+    void showLogs() {
+        settingsPage = true;
+        logsPage = true;
+        buildPage("record");
+    }
+
     @Override public void onBackPressed() {
-        if (settingsPage) showPage(false, "overview");
+        if (logsPage) {
+            if (dashboard == null || !dashboard.exitSelection()) showPage(true, "logs_entry");
+        } else if (settingsPage) showPage(false, "overview");
         else super.onBackPressed();
     }
 
@@ -153,6 +166,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("settings_page", settingsPage);
+        state.putBoolean("logs_page", logsPage);
         state.putString("focus", focusedTag());
         if (exportFile != null) state.putString("export_file", exportFile.getAbsolutePath());
     }
@@ -160,8 +174,34 @@ public final class MainActivity extends Activity {
     private void refresh() {
         if (dashboard == null || isDestroyed()) return;
         boolean logs = checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED;
-        dashboard.refresh(logs, Settings.canDrawOverlays(this), OverlayService.isRunning(),
-            OverlayService.isHudVisible(), DisplayKeyService.isEnabled(this), sessions(), exporting);
+        boolean overlay = Settings.canDrawOverlays(this);
+        dashboard.refresh(logs, overlay, OverlayService.isRunning(),
+            OverlayService.hudPreference(this), DisplayKeyService.isEnabled(this), sessions(),
+            exporting || exportFile != null);
+        if (logsPage) {
+            dashboard.setHistory(historyEntries, historyReady);
+            loadHistory();
+        }
+    }
+
+    private void loadHistory() {
+        if (historyLoading) return;
+        historyLoading = true;
+        int revision = historyRevision;
+        new Thread(() -> {
+            List<SessionHistory.Entry> entries = history.list();
+            runOnUiThread(() -> {
+                historyLoading = false;
+                if (isDestroyed()) return;
+                if (revision != historyRevision) {
+                    if (logsPage) loadHistory();
+                    return;
+                }
+                historyReady = true;
+                historyEntries = entries;
+                if (logsPage && dashboard != null) dashboard.setHistory(entries, true);
+            });
+        }, "session-history").start();
     }
 
     void toggleService() {
@@ -170,11 +210,11 @@ public final class MainActivity extends Activity {
 
     void toggleHud() {
         if (OverlayService.isRunning() && Settings.canDrawOverlays(this))
-            command(OverlayService.isHudVisible() ? OverlayService.ACTION_HIDE : OverlayService.ACTION_SHOW);
+            command(OverlayService.hudPreference(this) ? OverlayService.ACTION_HIDE : OverlayService.ACTION_SHOW);
     }
 
     void toggleRecording() {
-        if (OverlayService.isRunning()) command(sessions().active()
+        if (OverlayService.isRunning() || sessions().active()) command(sessions().active()
             ? OverlayService.ACTION_RECORD_STOP : OverlayService.ACTION_RECORD_START);
     }
 
@@ -256,6 +296,22 @@ public final class MainActivity extends Activity {
         recreate();
     }
 
+    void toggleCdnGeoIp() {
+        CdnSettings settings = new CdnSettings(this);
+        if (settings.enabled()) {
+            settings.setEnabled(false);
+            refresh();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.cdn_geoip)
+            .setMessage(R.string.cdn_geoip_notice)
+            .setPositiveButton(R.string.enable_cdn_geoip, (dialog, which) -> {
+                settings.setEnabled(true);
+                refresh();
+            })
+            .setNegativeButton(R.string.cancel, null).show();
+    }
+
     String version() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (PackageManager.NameNotFoundException e) { throw new IllegalStateException(e); }
@@ -273,8 +329,8 @@ public final class MainActivity extends Activity {
     }
 
     void showThirdParty() {
-        String[] names = {"tv-overlay-clock · MIT", "LogcatReader · MIT", "BRAVIA Key Remap · MIT"};
-        String[] files = {"tv-overlay-clock.txt", "LogcatReader.txt", "BRAVIA-Key-Remap.txt"};
+        String[] names = {"tv-overlay-clock · MIT", "LogcatReader · MIT", "BRAVIA Key Remap · MIT", "Presto · Apache-2.0"};
+        String[] files = {"tv-overlay-clock.txt", "LogcatReader.txt", "BRAVIA-Key-Remap.txt", "Presto.txt"};
         new AlertDialog.Builder(this).setTitle(R.string.third_party)
             .setItems(names, (dialog, which) -> showLicense(names[which], files[which]))
             .setNegativeButton(R.string.close, null).show();
@@ -304,8 +360,104 @@ public final class MainActivity extends Activity {
         }
     }
 
-    void chooseExport() {
-        File file = sessions().latest();
+    String entryName(SessionHistory.Entry entry) {
+        return entry.name != null ? entry.name : entry.start < 0 ? entry.file.getName()
+            : SessionPresentation.date(entry.start, locale(), getString(R.string.unknown));
+    }
+
+    String entryDuration(SessionHistory.Entry entry) {
+        if (entry.duration < 0) return getString(R.string.unknown);
+        return (entry.durationMinimum ? "≥ " : "") + SessionPresentation.duration(entry.duration);
+    }
+
+    private java.util.Locale locale() { return getResources().getConfiguration().getLocales().get(0); }
+
+    void showLogDetails(SessionHistory.Entry entry) {
+        String description = getString(R.string.log_details) + "\n\n" + getString(R.string.log_start) + "   " + SessionPresentation.date(entry.start, locale(), getString(R.string.unknown))
+            + "\n" + getString(R.string.log_end) + "   " + SessionPresentation.date(entry.end, locale(), getString(R.string.unknown))
+            + "\n" + getString(R.string.log_duration) + "   " + entryDuration(entry)
+            + "\n" + getString(R.string.log_size) + "   " + SessionPresentation.size(entry.size, locale())
+            + "\n" + getString(R.string.log_state) + "   " + getString(entry.interrupted ? R.string.interrupted : R.string.saved);
+        dashboard.logDialog(entryName(entry), description, null,
+            new String[]{getString(R.string.export_logs), getString(R.string.rename_log), getString(R.string.delete_log), getString(R.string.back)},
+            new boolean[]{!exporting && exportFile == null, true, !exporting && exportFile == null, true}, 2,
+            (choice, name) -> {
+                if (choice == 0) chooseExport(entry.file, entryName(entry), () -> showLogDetails(entry));
+                else if (choice == 1) renameLog(entry);
+                else if (choice == 2) confirmDelete(Collections.singletonList(entry.file), () -> showLogDetails(entry));
+            }, null);
+    }
+
+    private void renameLog(SessionHistory.Entry entry) {
+        dashboard.logDialog(getString(R.string.rename_log),
+            SessionPresentation.date(entry.start, locale(), getString(R.string.unknown)), entryName(entry),
+            new String[]{getString(R.string.confirm), getString(R.string.cancel)}, new boolean[]{true, true}, -1,
+            (choice, name) -> {
+                if (choice == 1) { showLogDetails(entry); return; }
+                try {
+                    history.rename(entry.file, name);
+                    historyRevision++;
+                    loadHistory();
+                    toast(getString(R.string.name_updated));
+                } catch (IOException e) { toast(getString(R.string.log_operation_failed)); }
+            }, () -> showLogDetails(entry));
+    }
+
+    void confirmDelete(List<File> files) {
+        confirmDelete(files, null);
+    }
+
+    private void confirmDelete(List<File> files, Runnable onBack) {
+        if (files.isEmpty() || exporting || exportFile != null) return;
+        dashboard.logDialog(getString(files.size() == 1 ? R.string.delete_title : R.string.delete_many_title),
+            getString(R.string.delete_description), null,
+            new String[]{getString(R.string.cancel), getString(files.size() == 1 ? R.string.delete_log : R.string.delete_selected)},
+            new boolean[]{true, true}, 1, (choice, name) -> {
+                if (choice != 1) {
+                    if (onBack != null) onBack.run();
+                    return;
+                }
+                int deleted = 0;
+                for (File file : files) {
+                    try { history.delete(file); deleted++; }
+                    catch (IOException ignored) { }
+                }
+                dashboard.exitSelection();
+                historyRevision++;
+                loadHistory();
+                toast(getString(R.string.delete_result, deleted, files.size()));
+            }, onBack);
+    }
+
+    void chooseBatchExport(List<File> files) {
+        if (files.isEmpty() || exporting || exportFile != null) return;
+        exporting = true;
+        refresh();
+        new Thread(() -> {
+            File archive = null;
+            try { archive = SessionArchive.create(archiveDirectory(), history, files); }
+            catch (IOException | RuntimeException ignored) { }
+            File result = archive;
+            runOnUiThread(() -> {
+                exporting = false;
+                if (isDestroyed()) return;
+                refresh();
+                if (result == null) toast(getString(R.string.export_failed));
+                else chooseExport(result, getString(R.string.selected_count, files.size()), null);
+            });
+        }, "session-archive").start();
+    }
+
+    private File archiveDirectory() { return new File(getCacheDir(), "session-exports"); }
+
+    private void releaseArchive(File file) {
+        if (file != null && LogExport.ZIP_MIME.equals(LogExport.mime(file))) {
+            try { LogExport.resolveArchive(archiveDirectory(), LogExport.uri(file)).delete(); }
+            catch (IOException ignored) { }
+        }
+    }
+
+    private void chooseExport(File file, String description, Runnable onBack) {
         if (file == null || exporting || exportFile != null) return;
         Intent document = LogExport.documentIntent(file);
         Intent share = LogExport.shareIntent(LogExport.uri(file));
@@ -317,24 +469,23 @@ public final class MainActivity extends Activity {
             exportLabel(R.string.choose_destination, R.string.no_document_picker, enabled[1]),
             exportLabel(R.string.export_via_app, R.string.no_export_app, enabled[2])
         };
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_list_item_1, labels) {
-            @Override public boolean areAllItemsEnabled() { return false; }
-            @Override public boolean isEnabled(int position) { return enabled[position]; }
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                View view = super.getView(position, convertView, parent);
-                view.setEnabled(enabled[position]);
-                view.setAlpha(enabled[position] ? 1f : .5f);
-                return view;
-            }
+        Runnable cancel = () -> {
+            releaseArchive(file);
+            if (onBack != null) onBack.run();
         };
-        new AlertDialog.Builder(this).setTitle(R.string.export_logs)
-            .setAdapter(adapter, (dialog, which) -> {
+        dashboard.logDialog(getString(LogExport.ZIP_MIME.equals(LogExport.mime(file)) ? R.string.export_selected : R.string.export_logs),
+            description, null,
+            new String[]{labels[0], labels[1], labels[2], getString(R.string.cancel)},
+            new boolean[]{enabled[0], enabled[1], enabled[2], true}, -1, (which, name) -> {
+                if (which == 3) {
+                    cancel.run();
+                    return;
+                }
                 if (!enabled[which]) return;
                 if (which == 0) exportToDownloads(file);
                 else if (which == 1) chooseHandler(file, document, documents, true);
                 else chooseHandler(file, share, receivers, false);
-            }).show();
+            }, cancel);
     }
 
     private String exportLabel(int title, int reason, boolean enabled) {
@@ -354,6 +505,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(document ? R.string.choose_destination : R.string.choose_export_app)
             .setItems(labels, (dialog, which) -> launchExport(file, intent, handlers.get(which), document))
+            .setOnCancelListener(dialog -> releaseArchive(file))
             .show();
     }
 
@@ -364,11 +516,12 @@ public final class MainActivity extends Activity {
                 exportFile = file;
                 startActivityForResult(intent, EXPORT_REQUEST);
             } else {
-                LogExport.resolve(new File(getFilesDir(), "sessions"), LogExport.uri(file));
+                exportSource(file);
                 startActivity(intent);
             }
         } catch (IOException | RuntimeException e) {
             if (document) exportFile = null;
+            releaseArchive(file);
             toast(getString(R.string.export_failed));
         }
     }
@@ -378,16 +531,22 @@ public final class MainActivity extends Activity {
         if (request != EXPORT_REQUEST) return;
         File file = exportFile;
         exportFile = null;
-        if (result != RESULT_OK || file == null) return;
+        if (result != RESULT_OK || file == null) {
+            releaseArchive(file);
+            return;
+        }
         Uri destination = LogExport.destination(result, data);
-        if (destination == null) toast(getString(R.string.export_failed));
+        if (destination == null) {
+            releaseArchive(file);
+            toast(getString(R.string.export_failed));
+        }
         else export(file, destination, false);
     }
 
     private void exportToDownloads(File file) {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, LogExport.displayName(file));
-        values.put(MediaStore.Downloads.MIME_TYPE, LogExport.MIME);
+        values.put(MediaStore.Downloads.MIME_TYPE, LogExport.mime(file));
         values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ATV-Diagnostics");
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         try {
@@ -395,6 +554,7 @@ public final class MainActivity extends Activity {
             if (destination == null) throw new IOException("Cannot create file");
             export(file, destination, true);
         } catch (IOException | RuntimeException e) {
+            releaseArchive(file);
             toast(getString(R.string.export_failed));
         }
     }
@@ -405,7 +565,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             boolean success = false;
             try {
-                try (FileInputStream input = new FileInputStream(file);
+                try (FileInputStream input = new FileInputStream(exportSource(file));
                      OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
                     LogExport.copy(input, output);
                 }
@@ -423,6 +583,7 @@ public final class MainActivity extends Activity {
                 }
             }
             boolean done = success;
+            releaseArchive(file);
             runOnUiThread(() -> {
                 exporting = false;
                 refresh();
@@ -430,6 +591,13 @@ public final class MainActivity extends Activity {
                     ? downloads ? R.string.export_downloaded : R.string.export_done : R.string.export_failed));
             });
         }, "session-export").start();
+    }
+
+    private File exportSource(File file) throws IOException {
+        Uri uri = LogExport.uri(file);
+        return LogExport.ZIP_MIME.equals(LogExport.mime(file))
+            ? LogExport.resolveArchive(archiveDirectory(), uri)
+            : LogExport.resolve(new File(getFilesDir(), "sessions"), uri);
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }

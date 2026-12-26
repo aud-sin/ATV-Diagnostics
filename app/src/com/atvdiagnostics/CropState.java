@@ -67,6 +67,8 @@ final class CropState {
         return accept(line, now, Long.MAX_VALUE);
     }
 
+    synchronized int playbackPid() { return pid; }
+
     // Replay only records that precede the live collector's start boundary.
     synchronized boolean acceptHistory(String line, long liveStartTime) {
         return accept(line, liveStartTime, liveStartTime);

@@ -22,17 +22,18 @@ import java.util.Set;
 
 final class LogExport {
     static final String MIME = "application/json";
+    static final String ZIP_MIME = "application/zip";
     static final String AUTHORITY = "com.atvdiagnostics.sessions";
     private static final String STUB_PACKAGE = "com.android.tv.frameworkpackagestubs";
 
     static Intent documentIntent(File file) {
         return new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType(MIME)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(mime(file))
             .putExtra(Intent.EXTRA_TITLE, displayName(file));
     }
 
     static Intent shareIntent(Uri uri) {
-        Intent intent = new Intent(Intent.ACTION_SEND).setType(MIME)
+        Intent intent = new Intent(Intent.ACTION_SEND).setType(mime(uri))
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.setClipData(ClipData.newRawUri("Log", uri));
@@ -40,6 +41,12 @@ final class LogExport {
     }
 
     static String displayName(File file) { return "atv-" + file.getName(); }
+
+    static String mime(File file) { return file.getName().endsWith(".zip") ? ZIP_MIME : MIME; }
+    static String mime(Uri uri) {
+        String name = uri == null ? null : uri.getLastPathSegment();
+        return name != null && name.endsWith(".zip") ? ZIP_MIME : MIME;
+    }
 
     static boolean usable(ActivityInfo info) {
         return info != null && info.packageName != null && info.name != null
@@ -79,13 +86,23 @@ final class LogExport {
     }
 
     static File resolve(File directory, Uri uri) throws FileNotFoundException {
+        return resolve(directory, uri, false);
+    }
+
+    static File resolveArchive(File directory, Uri uri) throws FileNotFoundException {
+        return resolve(directory, uri, true);
+    }
+
+    private static File resolve(File directory, Uri uri, boolean archive) throws FileNotFoundException {
         if (uri == null || !"content".equals(uri.getScheme()) || !AUTHORITY.equals(uri.getEncodedAuthority())
                 || uri.getQuery() != null || uri.getFragment() != null)
             throw new FileNotFoundException("Invalid session URI");
         String segment = uri.getLastPathSegment();
         String name = segment != null && segment.startsWith("atv-") ? segment.substring(4) : null;
-        if (name == null || !name.matches("[0-9]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\\.interrupted)?\\.jsonl")
-                || !("/" + segment).equals(uri.getEncodedPath()))
+        String uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+        boolean validName = name != null && (archive ? name.matches("batch-" + uuid + "\\.zip")
+            : name.endsWith(".jsonl") && name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf('\0') < 0);
+        if (!validName || !("/" + Uri.encode(segment)).equals(uri.getEncodedPath()))
             throw new FileNotFoundException("Invalid session name");
         File file = new File(directory, name);
         try {

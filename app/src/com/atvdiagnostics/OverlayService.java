@@ -65,6 +65,31 @@ public final class OverlayService extends Service {
     private final Object collectionLock = new Object();
     private PhysicalNetwork physicalNetwork;
     private ConnectivityManager connectivity;
+    private CdnConnectionState cdn;
+    private CdnSettings cdnSettings;
+    private GeoIpResolver geoIp;
+    private FreeIpApiClient geoIpClient;
+    private CdnPopMappings popMappings;
+    private volatile CdnNetwork cdnNetwork;
+    private CdnConnectionState.Observation cdnObservation;
+    private CdnEvidence.Location cdnLocation;
+    private long cdnRevision = -1;
+    private final SharedPreferences.OnSharedPreferenceChangeListener cdnConsent = (preferences, key) -> {
+        if (!CdnSettings.KEY.equals(key)) return;
+        synchronized (collectionLock) {
+            if (!this.running || geoIp == null) return;
+            geoIp.consent(cdnSettings.enabled());
+            updateCdn(System.currentTimeMillis());
+        }
+        render();
+    };
+    private final ConnectivityManager.NetworkCallback cdnNetworkCallback = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(android.net.Network network) { networkChanged(); }
+        @Override public void onLost(android.net.Network network) { networkChanged(); }
+        @Override public void onCapabilitiesChanged(android.net.Network network, NetworkCapabilities capabilities) { networkChanged(); }
+        @Override public void onLinkPropertiesChanged(android.net.Network network, android.net.LinkProperties properties) { networkChanged(); }
+    };
+    private boolean cdnCallbackRegistered;
     private int connection = R.string.hud_connection_unknown;
     private long nextSample;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -127,6 +152,8 @@ public final class OverlayService extends Service {
                 SystemClock.elapsedRealtime());
             connection = connectionType();
             synchronized (collectionLock) {
+                refreshCdnNetwork();
+                updateCdn(System.currentTimeMillis());
                 if (sessions(OverlayService.this).active() && SystemClock.elapsedRealtime() >= nextSample)
                     recordSample("periodic");
             }
@@ -153,7 +180,31 @@ public final class OverlayService extends Service {
             state = new CropState(uid, startTime, decoderTypes);
             physicalNetwork = new PhysicalNetwork(this);
             connectivity = getSystemService(ConnectivityManager.class);
-            hudVisible = getSharedPreferences("hud", MODE_PRIVATE).getBoolean("visible", false);
+            cdn = new CdnConnectionState(uid, startTime);
+            cdnSettings = new CdnSettings(this);
+            cdnNetwork = CdnNetwork.read(connectivity);
+            geoIpClient = new FreeIpApiClient(url -> {
+                CdnNetwork route = cdnNetwork;
+                if (!route.equals(CdnNetwork.read(connectivity))) throw new IOException("network changed");
+                return route.open(url);
+            });
+            geoIp = new GeoIpResolver(cdnSettings, geoIpClient, System::currentTimeMillis,
+                SystemClock::elapsedRealtime, cdnSettings.enabled());
+            popMappings = new CdnPopMappings(path -> {
+                try (java.io.InputStream input = getAssets().open(path)) {
+                    java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    return output.toString("UTF-8");
+                }
+            });
+            cdnSettings.preferences().registerOnSharedPreferenceChangeListener(cdnConsent);
+            try {
+                connectivity.registerDefaultNetworkCallback(cdnNetworkCallback, handler);
+                cdnCallbackRegistered = true;
+            } catch (RuntimeException ignored) { /* The periodic sample also checks the network. */ }
+            hudVisible = hudPreference(this);
             windowManager = getSystemService(WindowManager.class);
             view = new PlaybackHud(this, windowManager.getMaximumWindowMetrics().getBounds());
             running = true;
@@ -185,7 +236,49 @@ public final class OverlayService extends Service {
         sessions(this).start(SessionLog.json("app_version", version, "apple_tv_version", appleVersion,
             "android_api", Build.VERSION.SDK_INT, "manufacturer", Build.MANUFACTURER,
             "model", Build.MODEL, "device", Build.DEVICE), state.snapshot(System.currentTimeMillis()));
-        if (sessions(this).active()) recordSample("start");
+        if (sessions(this).active()) {
+            recordSample("start");
+            sessions(this).cdn("recording_started", cdnObservation, cdnLocation);
+        }
+    }
+
+    private void networkChanged() {
+        synchronized (collectionLock) {
+            if (!running) return;
+            refreshCdnNetwork();
+            updateCdn(System.currentTimeMillis());
+        }
+        render();
+    }
+
+    private void refreshCdnNetwork() {
+        CdnNetwork next = CdnNetwork.read(connectivity);
+        if (!next.equals(cdnNetwork)) {
+            cdnNetwork = next;
+            cdn.clear(System.currentTimeMillis(), "network_changed");
+            geoIp.invalidate();
+        }
+    }
+
+    // Called under collectionLock. Only the resolver worker can perform HTTP.
+    private void updateCdn(long now) {
+        CdnConnectionState.Observation observation = cdn.observation(now);
+        CdnEvidence.Location location = null;
+        if (observation != null && observation.attribution.provider != null) {
+            location = popMappings.resolve(observation.attribution.provider, observation.popCode, observation.verifiedPopDelivery);
+        }
+        // Require media-specific evidence and locally corroborated route eligibility.
+        java.net.InetAddress target = location == null && observation != null && observation.attribution.provider != null
+            && cdnNetwork.qualifies(observation) ? observation.remote : null;
+        CdnEvidence.Location online = geoIp.resolve(target);
+        if (location == null) location = popMappings.localize(online);
+        if (cdnRevision != cdn.revision() || !java.util.Objects.equals(location, cdnLocation)) {
+            String reason = cdnRevision != cdn.revision() ? cdn.reason() : "location_changed";
+            cdnRevision = cdn.revision();
+            cdnObservation = observation;
+            cdnLocation = location;
+            sessions(this).cdn(reason, observation, location);
+        }
     }
 
     private Map<String, String> videoDecoderTypes() {
@@ -353,6 +446,7 @@ public final class OverlayService extends Service {
                 synchronized (collectionLock) {
                     if (!running) return;
                     state = history;
+                    cdn.context(snapshot.session, state.playbackPid(), "play_start_observed".equals(snapshot.playback), startTime);
                     sessions(this).diagnostic("history_snapshot", snapshot);
                 }
                 Log.i(TAG, "Recovered playback context crop=" + snapshot.dimensions + " range=" + snapshot.dynamicRange
@@ -382,8 +476,16 @@ public final class OverlayService extends Service {
                 while (running && (line = reader.readLine()) != null) {
                     CropState.Snapshot snapshot;
                     synchronized (collectionLock) {
-                        if (!running || !state.accept(line, System.currentTimeMillis())) continue;
-                        snapshot = state.snapshot(System.currentTimeMillis());
+                        if (!running) continue;
+                        long now = System.currentTimeMillis();
+                        boolean changed = state.accept(line, now);
+                        snapshot = changed ? state.snapshot(now) : null;
+                        if (changed) cdn.context(snapshot.session, state.playbackPid(),
+                            "play_start_observed".equals(snapshot.playback), snapshot.eventTime, snapshot.eventKind);
+                        long before = cdn.revision();
+                        cdn.accept(line, now);
+                        if (changed || before != cdn.revision() || cdnRevision != cdn.revision()) updateCdn(now);
+                        if (!changed) continue;
                         sessions(this).diagnostic("state_event", snapshot);
                     }
                     Log.i(TAG, "event crop=" + snapshot.dimensions + " range=" + snapshot.dynamicRange
@@ -403,6 +505,9 @@ public final class OverlayService extends Service {
                 synchronized (collectionLock) {
                     if (running) {
                         state.disconnected(System.currentTimeMillis());
+                        cdn.clear(System.currentTimeMillis(), "collector_disconnected");
+                        geoIp.invalidate();
+                        updateCdn(System.currentTimeMillis());
                         sessions(this).diagnostic("state_event", state.snapshot(System.currentTimeMillis()));
                     }
                 }
@@ -421,9 +526,15 @@ public final class OverlayService extends Service {
         if (!running || view == null || state == null) return;
         CropState.Snapshot snapshot = state.snapshot(System.currentTimeMillis());
         String rate = receiveRate.value(snapshot);
-        boolean available = view.update(snapshot, receiveRate, connection);
+        CdnConnectionState.Observation observation;
+        CdnEvidence.Location location;
+        synchronized (collectionLock) {
+            observation = cdnObservation;
+            location = cdnLocation;
+        }
+        boolean available = view.update(snapshot, receiveRate, connection, observation, location);
         try {
-            updateOverlayVisibility(hudVisible && available && Settings.canDrawOverlays(this));
+            updateOverlayVisibility(DashboardState.overlayVisible(running, hudVisible, available, Settings.canDrawOverlays(this)));
         } catch (RuntimeException e) {
             overlayTargetVisible = false;
             Log.w(TAG, "HUD unavailable: " + e.getClass().getSimpleName());
@@ -439,8 +550,8 @@ public final class OverlayService extends Service {
         }
     }
 
-    static boolean isHudVisible() {
-        return serviceRunning && hudVisible;
+    static boolean hudPreference(Context context) {
+        return HudPreference.read(context.getSharedPreferences("hud", MODE_PRIVATE));
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -488,7 +599,7 @@ public final class OverlayService extends Service {
             return START_NOT_STICKY;
         }
         if (!startCollection()) return START_NOT_STICKY;
-        if (intent == null) hudVisible = preferences.getBoolean("visible", false);
+        if (intent == null) hudVisible = hudPreference(this);
         else if (ACTION_TOGGLE.equals(action) || ACTION_KEY_TOGGLE.equals(action)) hudVisible = !hudVisible;
         else if (ACTION_SHOW.equals(action)) hudVisible = true;
         else if (ACTION_HIDE.equals(action)) hudVisible = false;
@@ -497,7 +608,7 @@ public final class OverlayService extends Service {
             return START_STICKY;
         }
         else return START_STICKY;
-        preferences.edit().putBoolean("visible", hudVisible).apply();
+        HudPreference.write(preferences, hudVisible);
         render();
         Log.i(TAG, "HUD visible=" + hudVisible + " attached=" + attached
             + " crop=" + state.snapshot(System.currentTimeMillis()).dimensions);
@@ -508,8 +619,25 @@ public final class OverlayService extends Service {
         if (shuttingDown) return;
         shuttingDown = true;
         synchronized (collectionLock) {
-            running = false;
-            finishRecording(normal, reason);
+            try {
+                if (cdn != null && geoIp != null) {
+                    cdn.clear(System.currentTimeMillis(), reason);
+                    geoIp.invalidate();
+                    updateCdn(System.currentTimeMillis());
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Final CDN observation unavailable", e);
+            } finally {
+                running = false;
+                finishRecording(normal, reason);
+                if (geoIp != null) geoIp.close();
+                if (geoIpClient != null) geoIpClient.close();
+            }
+        }
+        if (cdnSettings != null) cdnSettings.preferences().unregisterOnSharedPreferenceChangeListener(cdnConsent);
+        if (cdnCallbackRegistered) {
+            connectivity.unregisterNetworkCallback(cdnNetworkCallback);
+            cdnCallbackRegistered = false;
         }
         handler.removeCallbacksAndMessages(null);
         synchronized (this) {
@@ -528,17 +656,9 @@ public final class OverlayService extends Service {
     // Called while holding collectionLock, so a logcat event cannot appear after
     // the final sample and footer. A failed final sample retains the partial log.
     private void finishRecording(boolean normal, String reason) {
-        SessionLog log = sessions(this);
-        if (!log.active()) return;
-        boolean complete = normal;
-        try {
-            if (normal && physicalNetwork != null && state != null) recordSample("end");
-        } catch (RuntimeException e) {
-            complete = false;
-            Log.w(TAG, "Final session sample unavailable", e);
-        } finally {
-            log.stop(complete, reason);
-        }
+        sessions(this).finish(normal, reason, () -> {
+            if (physicalNetwork != null && state != null) recordSample("end");
+        });
     }
 
     @Override public void onDestroy() {

@@ -16,6 +16,12 @@ final class SessionPresentation {
             .format(new Date(timestamp));
     }
 
+    static String date(long timestamp, Locale locale, String unknown) {
+        if (timestamp < 0) return unknown;
+        return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale)
+            .format(new Date(timestamp));
+    }
+
     static String size(long bytes, Locale locale) {
         String[] units = {"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
         double value = bytes;

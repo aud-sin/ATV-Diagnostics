@@ -79,6 +79,27 @@ final class SessionLog {
         if (active()) write("sample", json("phase", phase, "network", network, "diagnostics", diagnostics(snapshot)));
     }
 
+    synchronized void cdn(String reason, CdnConnectionState.Observation observation, CdnEvidence.Location location) {
+        if (!active()) return;
+        CdnEvidence.Attribution a = observation == null ? null : observation.attribution;
+        write("cdn_observation", json("reason", reason, "playback_context", observation == null ? null : observation.context,
+            "observed_utc", observation == null ? null : utc(observation.time),
+            "scope", observation == null ? null : "most_recent_media_related_connection",
+            "connection_state", observation == null ? null : observation.connectionState,
+            "media_evidence", observation == null ? null : observation.mediaEvidence,
+            "peer_address_public", observation == null ? null : CdnEvidence.publicAddress(observation.remote),
+            "peer_route_candidate", observation == null ? null : observation.directCandidate,
+            "provider", a == null || a.provider == null ? null : a.provider.label,
+            "provider_source", a == null ? null : a.source,
+            "provider_confidence", a == null ? "UNKNOWN" : a.confidence.name(),
+            "location_source", location == null ? null : location.source,
+            "location_confidence", location == null ? "UNKNOWN" : location.confidence.name(),
+            "city", location == null ? null : location.city, "region", location == null ? null : location.region,
+            "country_code", location == null ? null : location.countryCode,
+            "country", location == null ? null : location.country,
+            "estimated", location == null ? null : location.estimated));
+    }
+
     static JSONObject diagnostics(CropState.Snapshot s) {
         String[] crop = s.dimensions == null ? null : s.dimensions.split("×");
         String status = s.dimensions != null ? "observed" :
@@ -113,6 +134,18 @@ final class SessionLog {
             activeFile = null;
         } catch (IOException | RuntimeException e) {
             fail(e);
+        }
+    }
+
+    synchronized void finish(boolean normal, String reason, Runnable finalSample) {
+        if (!active()) return;
+        boolean complete = normal;
+        try {
+            if (normal && finalSample != null) finalSample.run();
+        } catch (RuntimeException e) {
+            complete = false;
+        } finally {
+            stop(complete, reason);
         }
     }
 
@@ -158,7 +191,8 @@ final class SessionLog {
             try {
                 JSONObject last = trimIncompleteLine(file);
                 boolean ended = last != null && "session_end".equals(last.optString("type"));
-                boolean complete = ended && last.getJSONObject("data").optBoolean("complete");
+                JSONObject data = ended ? last.optJSONObject("data") : null;
+                boolean complete = data != null && data.optBoolean("complete");
                 if (!ended) {
                     try (FileOutputStream stream = new FileOutputStream(file, true)) {
                         writeLine(stream, json("type", "session_end", "utc", utc(wallClock.getAsLong()),
@@ -193,7 +227,8 @@ final class SessionLog {
             byte[] line = new byte[(int) (end - start - 1)];
             stream.seek(start);
             stream.readFully(line);
-            return new JSONObject(new String(line, StandardCharsets.UTF_8));
+            try { return new JSONObject(new String(line, StandardCharsets.UTF_8)); }
+            catch (JSONException e) { return null; }
         }
     }
 

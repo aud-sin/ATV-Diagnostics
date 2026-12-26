@@ -16,10 +16,15 @@ public final class SessionFileProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
     private File session(Uri uri) throws FileNotFoundException {
+        if (LogExport.ZIP_MIME.equals(LogExport.mime(uri)))
+            return LogExport.resolveArchive(new File(getContext().getCacheDir(), "session-exports"), uri);
         return LogExport.resolve(new File(getContext().getFilesDir(), "sessions"), uri);
     }
 
-    @Override public String getType(Uri uri) { return LogExport.MIME; }
+    @Override public String getType(Uri uri) {
+        try { return LogExport.mime(session(uri)); }
+        catch (FileNotFoundException e) { return null; }
+    }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         LogExport.requireReadMode(mode);

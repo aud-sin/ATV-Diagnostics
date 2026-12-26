@@ -48,6 +48,16 @@ public final class HudV5LayoutTest {
         // The long generic HDR label may wrap. Its individual parts still fit.
         fits(chinese, "HDR（", HudStyle.HERO_RANGE_SIZE, rightWidth);
         fits(chinese, "类型未知）", HudStyle.HERO_RANGE_SIZE, rightWidth);
+        fits(latin, "CDN · Fastly · Singapore", HudStyle.CDN_TEXT_SIZE, contentWidth);
+        fits(latin, "CDN · Akamai · Tokyo", HudStyle.CDN_TEXT_SIZE, contentWidth);
+        fits(chinese, "CDN · Apple · 台北", HudStyle.CDN_TEXT_SIZE, contentWidth);
+        fits(chinese, "CDN · Fastly · 新加坡", HudStyle.CDN_TEXT_SIZE, contentWidth);
+        // Long labels use the native single-line end ellipsis within the same width.
+        String longName = "CDN · Akamai · Frankfurt am Main, Hesse, Germany, Frankfurt Metropolitan Region";
+        if (latin.deriveFont((float) HudStyle.CDN_TEXT_SIZE).getStringBounds(longName, CONTEXT).getWidth() <= contentWidth)
+            throw new AssertionError("Long-place fixture should exercise ellipsis");
+        if (HudStyle.CDN_MIN_HEIGHT - HudStyle.MIN_HEIGHT != 24)
+            throw new AssertionError("V6 optional row geometry mismatch");
         System.out.println("V5 bilingual header width checks passed");
     }
 }
